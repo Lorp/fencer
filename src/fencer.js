@@ -212,9 +212,8 @@ function addView(xAxisId, yAxisId) {
 	const axes = GLOBAL.font.fvar.axes;
 	let axisIds = [xAxisId, yAxisId]; // these will be overridden if undefined
 	const otherViewEls = Qall(".window.view");
-	let left = GLOBAL.initialWindowDimensions.left;
-	let top = GLOBAL.initialWindowDimensions.top;
-	const viewEl = EL("div", {class: "window view", style: `width: ${GLOBAL.initialWindowDimensions.width}px; height: ${GLOBAL.initialWindowDimensions.height}}px; left: ${left}px; top: ${top}px;`});
+	const dims = GLOBAL.initialWindowDimensions.view; // as CSS values, e.g. "918px"
+	const viewEl = EL("div", {class: "window view", style: `width: ${dims.width}; height: ${dims.height}; left: ${dims.left}; top: ${dims.top};`});
 	viewEl.dataset.axisIds = axisIds.join();
 	viewEl.innerHTML = 
 `	<h2>View <span class="description"></span></h2>
@@ -1255,26 +1254,6 @@ function drawView(viewEl) {
 	// draw the current arrow
 	const arrowSvg = svgArrow({index: -1, x1: svgCoordsFrom[0], y1: svgCoordsFrom[1], x2: svgCoordsTo[0], y2: svgCoordsTo[1], tipLen: 7, tipWid: 7, strokeWidth: 1, color: "var(--currentLocationColor)"});
 	g.append(elCurrent1, elCurrent0, arrowSvg); // order is important, since we must be able to click on the [0] version if they overlap
-
-	// draw the rulers
-	const rulerX = viewEl.querySelector(".ruler.horizontal"), rulerY = viewEl.querySelector(".ruler.vertical");
-	const rulerGraticulesX = getGraticulesForAxis(viewEl, 0, "ruler");
-	const rulerGraticulesY = getGraticulesForAxis(viewEl, 1, "ruler");
-
-	if (!rulerX.textContent) {
-		rulerGraticulesX.forEach(x => {
-			const label = EL("div", {style: `position: absolute; transform: rotate(-90deg); transform-origin: left; bottom: 0; left: ${svgCoordFromAxisCoord(viewEl, 0, x)}px`});
-			label.textContent = x;
-			rulerX.append(label);
-		});
-	}
-	if (!rulerY.textContent) {
-		rulerGraticulesY.forEach(y => {
-			const label = EL("div", {style: `position: absolute; right: 0; bottom: ${svgCoordFromAxisCoord(viewEl, 1, y)-10}px`});
-			label.textContent = y;
-			rulerY.append(label);
-		});
-	}
 }
 
 // returns true or false, depending on whether the two user locations are equal
@@ -1608,7 +1587,6 @@ function mappingMouseDown (e) {
 // TODO: fix issue with puck positions (it changes with string length)
 function updatePucks(viewEl, svgCoords) {
 	const [svgX, svgY] = svgCoords;
-	const visibleAxisIds = getVisibleAxisIds(viewEl);
 	const rect = viewEl.querySelector(".svg-container").getBoundingClientRect();
 	const hPuck = viewEl.querySelector(".ruler.horizontal .puck"), vPuck = viewEl.querySelector(".ruler.vertical .puck");
 	const coords = [axisCoordFromSvgCoord(viewEl, 0, svgX), axisCoordFromSvgCoord(viewEl, 1, svgY)];
@@ -2053,8 +2031,6 @@ function updateSVGTransform(viewEl) {
 	});
 
 	// draw the rulers
-	const visibleAxisIds = getVisibleAxisIds(viewEl);
-	const visibleAxes = visibleAxisIds.map(a => GLOBAL.font.fvar.axes[a]);
 	const rulerX = viewEl.querySelector(".ruler.horizontal"), rulerY = viewEl.querySelector(".ruler.vertical");
 	const rulerGraticulesX = getGraticulesForAxis(viewEl, 0, "ruler");
 	const rulerGraticulesY = getGraticulesForAxis(viewEl, 1, "ruler");
