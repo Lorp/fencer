@@ -2107,14 +2107,36 @@ function initFencer() {
 		fauxLink.remove();
 	};
 
-	// load initial font
-	const filename = "SofiaSans-VF.ttf"; // or "RobotoA2-avar2-VF.ttf";
-	const filepath = "../fonts/" + filename;
-	fetch(filepath)
-		.then(response => response.arrayBuffer())
-		.then(arrayBuffer => {
-			loadFontFromArrayBuffer(arrayBuffer, {filename: filename});
-		});
+	// FontPen handover (FontPen's FORMATS.md, "Fencer handover"): a font and
+	// its mappings from the window that opened us, and a button to send the
+	// mappings back to it
+	let openerOrigin = null;
+	window.addEventListener("message", e => {
+		if (!window.opener || e.source !== window.opener) return; // only our opener
+		const message = e.data;
+		if (message?.type !== "fencer-load-font" || !(message.font instanceof ArrayBuffer)) return;
+		openerOrigin = e.origin;
+		loadFontFromArrayBuffer(message.font, { filename: message.filename ?? "font.ttf" });
+
+		// mappings: after loading, which resets them and rewrites the XML
+		if (message.mappingsXml) {
+			const xmlEl = Q(".mappings .xml");
+			xmlEl.value = message.mappingsXml;
+			xmlChanged({ target: xmlEl });
+		}
+
+		const sendEl = Q("#send-xml");
+		sendEl.textContent = message.sendBackLabel ?? "Send back";
+		sendEl.hidden = false;
+	});
+
+	Q("#send-xml").onclick = () => {
+		if (!window.opener || window.opener.closed || !openerOrigin) {
+			alert("The window that opened Fencer has closed.");
+			return;
+		}
+		window.opener.postMessage({ type: "fencer-mappings", xml: Q(".mappings .xml").value }, openerOrigin); // only where the font came from
+	};
 
 	// set grid-style selector to value stored in localStorage
 	const gridStyle = localStorage.getItem(`fencer:gridStyle`);
@@ -2168,11 +2190,26 @@ function initFencer() {
 							Q("#renderer").value = "harfbuzz";
 							Q("#renderer").dispatchEvent(new Event("change"));
 						}
-					});	
+					});
 				});
 			});
 		});
 
+	// load initial font, unless an opener (FontPen) is going to send one
+	// (last in initFencer, so the message listener above is ready for the reply)
+	const fromOpener = window.opener && new URLSearchParams(location.search).has("opener");
+	if (fromOpener) {
+		window.opener.postMessage({ type: "fencer-ready" }, "*"); // says nothing private, so any origin
+	}
+	else {
+		const filename = "SofiaSans-VF.ttf"; // or "RobotoA2-avar2-VF.ttf";
+		const filepath = "../fonts/" + filename;
+		fetch(filepath)
+			.then(response => response.arrayBuffer())
+			.then(arrayBuffer => {
+				loadFontFromArrayBuffer(arrayBuffer, {filename: filename});
+			});
+	}
 
 }
 
