@@ -306,6 +306,7 @@ function addView(xAxisId, yAxisId) {
 		viewEl.dataset.axisIds = [xAxisId, yAxisId].join();
 		viewEl.querySelector("h2 .description").textContent = [xAxisId, yAxisId].map(a => axes[a].axisTag).join(":") + " [" + [xAxisId, yAxisId].join(":") + "]";
 		mappingsChanged();
+		updateSVGTransform(viewEl); // redraw the rulers' numbers for the new axes
 	};
 
 	// add the view to the DOM
