@@ -111,6 +111,10 @@ window.onkeydown = e => {
 	if (["TEXTAREA","INPUT"].includes(e.target.tagName))
 		return;
 
+	// mappings and views need a font’s axes (Fencer has none while it waits for FontPen, or if FontPen’s was refused)
+	if (!GLOBAL.font)
+		return;
+
 	//console.log(e);
 	if (e.code === "KeyM") addMapping(); // m = add mapping
 	if (e.code === "KeyV") addView(); // v = add view
@@ -2245,9 +2249,12 @@ function initFencer() {
 	Q("#show-colors").onchange = mappingsChanged;
 	Q("#reset-ui").onclick = () => {
 
-		// delete all view windows and create a new one
-		Qall(".window.view").forEach(el => el.remove());
-		const viewEl = GLOBAL.font.fvar.axisCount > 1 ? addView(0, 1) : addView(0, 0);
+		// delete all view windows and create a new one (views need a font’s axes: with no font, only the windows are reset)
+		let viewEl;
+		if (GLOBAL.font) {
+			Qall(".window.view").forEach(el => el.remove());
+			viewEl = GLOBAL.font.fvar.axisCount > 1 ? addView(0, 1) : addView(0, 0);
+		}
 		
 		for (const windowType in GLOBAL.initialWindowDimensions) {
 			const props = GLOBAL.initialWindowDimensions[windowType];
@@ -2262,8 +2269,10 @@ function initFencer() {
 			
 		}
 		saveWindowProperties();
-		mappingsChanged();
-		updateSVGTransform(viewEl);
+		if (GLOBAL.font) {
+			mappingsChanged();
+			updateSVGTransform(viewEl);
+		}
 	}
 
 	Q(".window.mappings .xml").oninput = xmlChanged;
