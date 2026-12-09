@@ -810,7 +810,9 @@ function onDropFont (e) {
 	const file = e.dataTransfer.files[0];
 	file.arrayBuffer().then(arrayBuffer => {
 
-		loadFontFromArrayBuffer(arrayBuffer, {filename: file.name});
+		// a font that didn’t come from FontPen has nothing to send back (a rejected one leaves FontPen’s font, and the button, in place)
+		if (loadFontFromArrayBuffer(arrayBuffer, {filename: file.name}))
+			Q("#send-xml").hidden = true;
 
 	});
 }
