@@ -366,24 +366,20 @@ function getArrowPath(arrow) {
 	return pathStr;
 }
 
-function axisCoordFromSvgCoord (viewEl, a, val) {
+// xy is 0 for the view’s x axis, 1 for its y axis
+// - not an axis id: a view may show the same axis on both, and each needs its own length (width or height)
+function axisCoordFromSvgCoord (viewEl, xy, val) {
 	const rect = viewEl.querySelector(".svg-container").getBoundingClientRect();
-	const visibleAxisIds = getVisibleAxisIds(viewEl);
-	const axis = GLOBAL.font.fvar.axes[a];
-	const length = parseFloat((visibleAxisIds[0] === a) ? rect.width : rect.height);
+	const axis = GLOBAL.font.fvar.axes[getVisibleAxisIds(viewEl)[xy]];
+	const length = xy === 0 ? rect.width : rect.height;
 	return val / length * (axis.maxValue - axis.minValue) + axis.minValue;
 }
 
-function svgCoordFromAxisCoord (viewEl, a, val) {
-	// console.log(viewEl);
-	// console.log(viewEl.querySelector(".svg-container"));
+// xy is 0 for the view’s x axis, 1 for its y axis (see axisCoordFromSvgCoord)
+function svgCoordFromAxisCoord (viewEl, xy, val) {
 	const rect = viewEl.querySelector(".svg-container").getBoundingClientRect();
-	// console.log(rect);
-	// if (!rect) rect =  Q(".svg-container").getBoundingClientRect();
-	const visibleAxisIds = getVisibleAxisIds(viewEl);
-	const axis = GLOBAL.font.fvar.axes[a];
-	//const rect =  Q(".svg-container").getBoundingClientRect();
-	const length = parseFloat((visibleAxisIds[0] === a) ? rect.width : rect.height);
+	const axis = GLOBAL.font.fvar.axes[getVisibleAxisIds(viewEl)[xy]];
+	const length = xy === 0 ? rect.width : rect.height;
 	return Math.round((val - axis.minValue) / (axis.maxValue - axis.minValue) * length * 1000) / 1000; // round to nearest 0.001 (avoids tiny rounding errors that bloat SVG)
 }
 
@@ -392,8 +388,8 @@ function svgCoordsFromAxisCoords (viewEl, coords) {
 	// if (!svgEl) svgEl = Q(".mappings-visual");
 	//const [a0, a1] = GLOBAL.mappingsView;
 	const [xAxisId, yAxisId] = getVisibleAxisIds(viewEl);
-	const s0 = svgCoordFromAxisCoord(viewEl, xAxisId, coords[xAxisId]);
-	const s1 = svgCoordFromAxisCoord(viewEl, yAxisId, coords[yAxisId]);
+	const s0 = svgCoordFromAxisCoord(viewEl, 0, coords[xAxisId]);
+	const s1 = svgCoordFromAxisCoord(viewEl, 1, coords[yAxisId]);
 	return [s0, s1];
 }
 
@@ -1044,8 +1040,8 @@ function drawView(viewEl) {
 
 	const gridLocations = [];
 	const graticuleStyle = Q("#grid-style").value;
-	const xGraticules = getGraticulesForAxis(viewEl, xAxis, graticuleStyle);
-	const yGraticules = getGraticulesForAxis(viewEl, yAxis, graticuleStyle);
+	const xGraticules = getGraticulesForAxis(viewEl, 0, graticuleStyle);
+	const yGraticules = getGraticulesForAxis(viewEl, 1, graticuleStyle);
 
 	// draw a grid
 	xGraticules.forEach(x => {
@@ -1263,19 +1259,19 @@ function drawView(viewEl) {
 
 	// draw the rulers
 	const rulerX = viewEl.querySelector(".ruler.horizontal"), rulerY = viewEl.querySelector(".ruler.vertical");
-	const rulerGraticulesX = getGraticulesForAxis(viewEl, xAxis, "ruler");
-	const rulerGraticulesY = getGraticulesForAxis(viewEl, yAxis, "ruler");
+	const rulerGraticulesX = getGraticulesForAxis(viewEl, 0, "ruler");
+	const rulerGraticulesY = getGraticulesForAxis(viewEl, 1, "ruler");
 
 	if (!rulerX.textContent) {
 		rulerGraticulesX.forEach(x => {
-			const label = EL("div", {style: `position: absolute; transform: rotate(-90deg); transform-origin: left; bottom: 0; left: ${svgCoordFromAxisCoord(viewEl, visibleAxes[0].axisId, x)}px`});
+			const label = EL("div", {style: `position: absolute; transform: rotate(-90deg); transform-origin: left; bottom: 0; left: ${svgCoordFromAxisCoord(viewEl, 0, x)}px`});
 			label.textContent = x;
 			rulerX.append(label);
 		});
 	}
 	if (!rulerY.textContent) {
 		rulerGraticulesY.forEach(y => {
-			const label = EL("div", {style: `position: absolute; right: 0; bottom: ${svgCoordFromAxisCoord(viewEl, visibleAxes[1].axisId, y)-10}px`});
+			const label = EL("div", {style: `position: absolute; right: 0; bottom: ${svgCoordFromAxisCoord(viewEl, 1, y)-10}px`});
 			label.textContent = y;
 			rulerY.append(label);
 		});
@@ -1514,8 +1510,8 @@ function svgMouseMove(e) {
 	const svgX = x - GLOBAL.dragOffset[0];
 	const svgY = y - GLOBAL.dragOffset[1];
 
-	let xCoord = axisCoordFromSvgCoord(viewEl, xAxisId, svgX);
-	let yCoord = axisCoordFromSvgCoord(viewEl, yAxisId, svgY);
+	let xCoord = axisCoordFromSvgCoord(viewEl, 0, svgX);
+	let yCoord = axisCoordFromSvgCoord(viewEl, 1, svgY);
 	if (Q("#integer-snapping").checked) {
 		xCoord = Math.round(xCoord);
 		yCoord = Math.round(yCoord);
@@ -1616,7 +1612,7 @@ function updatePucks(viewEl, svgCoords) {
 	const visibleAxisIds = getVisibleAxisIds(viewEl);
 	const rect = viewEl.querySelector(".svg-container").getBoundingClientRect();
 	const hPuck = viewEl.querySelector(".ruler.horizontal .puck"), vPuck = viewEl.querySelector(".ruler.vertical .puck");
-	const coords = [axisCoordFromSvgCoord(viewEl, visibleAxisIds[0], svgX), axisCoordFromSvgCoord(viewEl, visibleAxisIds[1], svgY)];
+	const coords = [axisCoordFromSvgCoord(viewEl, 0, svgX), axisCoordFromSvgCoord(viewEl, 1, svgY)];
 	hPuck.classList.remove("hidden");
 	hPuck.textContent = Math.round(coords[0] * 100)/100;
 	hPuck.style.left = `${svgX-20}px`
@@ -1626,7 +1622,10 @@ function updatePucks(viewEl, svgCoords) {
 }
 
 // return a sorted array of values that span the axis from min to max, and are base 10 friendly
-function getGraticulesForAxis(viewEl, axis, graticuleSpec) {
+// xy is 0 for the view’s x axis, 1 for its y axis
+function getGraticulesForAxis(viewEl, xy, graticuleSpec) {
+
+	const axis = GLOBAL.font.fvar.axes[getVisibleAxisIds(viewEl)[xy]];
 
 	if (axis.maxValue - axis.minValue == 0)
 		return [axis.maxValue];
@@ -1645,11 +1644,11 @@ function getGraticulesForAxis(viewEl, axis, graticuleSpec) {
 		let match;
 		if (match = graticuleSpec.match(/^(fill-space-|grid-)(\d+)/)) // e.g. fill-space-20, fill-space-40
 			inc = parseInt(match[2]);
-		for (let val = svgCoordFromAxisCoord(viewEl, axis.axisId, axis.defaultValue) + inc; axisCoordFromSvgCoord(viewEl, axis.axisId, val) < axis.maxValue; val += inc) { // get the max side of the axis
-			graticules.add(axisCoordFromSvgCoord(viewEl, axis.axisId, val));
+		for (let val = svgCoordFromAxisCoord(viewEl, xy, axis.defaultValue) + inc; axisCoordFromSvgCoord(viewEl, xy, val) < axis.maxValue; val += inc) { // get the max side of the axis
+			graticules.add(axisCoordFromSvgCoord(viewEl, xy, val));
 		}
-		for (let val = svgCoordFromAxisCoord(viewEl, axis.axisId, axis.defaultValue) - inc; axisCoordFromSvgCoord(viewEl, axis.axisId, val) > axis.minValue; val -= inc) { // get the min side of the axis
-			graticules.add(axisCoordFromSvgCoord(viewEl, axis.axisId, val));
+		for (let val = svgCoordFromAxisCoord(viewEl, xy, axis.defaultValue) - inc; axisCoordFromSvgCoord(viewEl, xy, val) > axis.minValue; val -= inc) { // get the min side of the axis
+			graticules.add(axisCoordFromSvgCoord(viewEl, xy, val));
 		}
 	}
 
@@ -1893,19 +1892,19 @@ function updateSVGTransform(viewEl) {
 	const visibleAxisIds = getVisibleAxisIds(viewEl);
 	const visibleAxes = visibleAxisIds.map(a => GLOBAL.font.fvar.axes[a]);
 	const rulerX = viewEl.querySelector(".ruler.horizontal"), rulerY = viewEl.querySelector(".ruler.vertical");
-	const rulerGraticulesX = getGraticulesForAxis(viewEl, visibleAxes[0], "ruler");
-	const rulerGraticulesY = getGraticulesForAxis(viewEl, visibleAxes[1], "ruler");
+	const rulerGraticulesX = getGraticulesForAxis(viewEl, 0, "ruler");
+	const rulerGraticulesY = getGraticulesForAxis(viewEl, 1, "ruler");
 
 	// update the axis graticules
 	viewEl.querySelectorAll(".graticule").forEach(el => el.remove());
 	// Qall(".graticule").forEach(el => el.remove());
 	rulerGraticulesX.forEach(x => {
-		const label = EL("div", {class: "graticule", style: `left: ${svgCoordFromAxisCoord(viewEl, visibleAxisIds[0], x)}px`});
+		const label = EL("div", {class: "graticule", style: `left: ${svgCoordFromAxisCoord(viewEl, 0, x)}px`});
 		label.textContent = x;
 		rulerX.append(label);
 	});
 	rulerGraticulesY.forEach(y => {
-		const label = EL("div", {class: "graticule", style: `bottom: ${svgCoordFromAxisCoord(viewEl, visibleAxisIds[1], y)-8}px`});
+		const label = EL("div", {class: "graticule", style: `bottom: ${svgCoordFromAxisCoord(viewEl, 1, y)-8}px`});
 		label.textContent = y;
 		rulerY.append(label);
 	});
