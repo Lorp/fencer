@@ -268,7 +268,9 @@ function addView(xAxisId, yAxisId) {
 		// now the first two items in availableAxisIds will be this view’s axisIds
 		const assignedAxisIds_ = [...assignedAxisIds]; // arrayify the set
 		axisIds.length = 0;
-		if (availableAxisIds.length >= 2)
+		if (GLOBAL.font.fvar.axisCount === 1)
+			axisIds.push(0, 0); // a 1-axis font: the same axis on x and y
+		else if (availableAxisIds.length >= 2)
 			axisIds.push(availableAxisIds[0], availableAxisIds[1]);
 		else if (availableAxisIds.length === 1)
 			axisIds.push(availableAxisIds[0], assignedAxisIds_.find(a => a !== availableAxisIds[0]));
@@ -394,9 +396,53 @@ function svgCoordsFromAxisCoords (viewEl, coords) {
 	return [s0, s1];
 }
 
+// returns a SamsaFont, or null after telling the user why the file can’t be read
+function readFont (arrayBuffer, name) {
+
+	// check the signature: samsa-core reads TrueType and OpenType, not WOFF or collections
+	const tag = arrayBuffer.byteLength >= 12 ? String.fromCharCode(...new Uint8Array(arrayBuffer, 0, 4)) : "";
+	const problem = {
+		"wOFF": "is a WOFF web font. Fencer needs an uncompressed TrueType or OpenType font (.ttf or .otf).",
+		"wOF2": "is a WOFF2 web font. Fencer needs an uncompressed TrueType or OpenType font (.ttf or .otf).",
+		"ttcf": "is a font collection. Fencer needs a single TrueType or OpenType font (.ttf or .otf).",
+	}[tag] ?? (["\x00\x01\x00\x00", "true", "OTTO"].includes(tag) ? null : "is not a font file. Fencer needs a TrueType or OpenType font (.ttf or .otf).");
+	if (problem) {
+		alert(`${name} ${problem}`);
+		return null;
+	}
+
+	// samsa-core reports damage on the console and carries on, or throws: either way, check the tables we need
+	let font;
+	try {
+		font = new SamsaFont(new SamsaBuffer(arrayBuffer));
+	}
+	catch (error) {
+		console.error(error);
+	}
+	if (!font?.name || !font.maxp || !font.head) {
+		alert(`${name} looks like a font file, but it is damaged or incomplete, so Fencer can’t read it.`);
+		return null;
+	}
+
+	return font;
+}
+
+// returns true if the font was loaded, false if it was rejected (the current font then stays)
 function loadFontFromArrayBuffer (arrayBuffer, options={}) {
 
-	GLOBAL.font = new SamsaFont(new SamsaBuffer(arrayBuffer));
+	// read the font, rejecting anything Fencer can’t use
+	const name = options.filename ?? "This file";
+	const font = readFont(arrayBuffer, name);
+	if (!font)
+		return false;
+
+	// Fencer needs a variable font (a 1-axis font gets views with that axis on both x and y)
+	if (!font.fvar?.axes?.length) {
+		alert(`Fencer needs a variable font. ${name} has no axes.`);
+		return false;
+	}
+
+	GLOBAL.font = font;
 	GLOBAL.familyName = GLOBAL.font.names[6];
 	GLOBAL.fontBuffer = GLOBAL.font.buf;
 
@@ -457,6 +503,7 @@ function loadFontFromArrayBuffer (arrayBuffer, options={}) {
 	updateMappingsXML();
 	
 	// build axis controls
+	Q(".axes").innerHTML = ""; // delete contents of the axes container
 
 	// 1. add a row for the key
 	const keyEl = EL("div");
@@ -751,16 +798,13 @@ function loadFontFromArrayBuffer (arrayBuffer, options={}) {
 	// create initial view by dispatching event to the "Add view" button
 	Q("#add-view").dispatchEvent(new Event("click"));
 
-
+	return true;
 }
 
 function onDropFont (e) {
 	const el = e.target;
 
 	e.preventDefault();
-
-	// delete contents of the axes container
-	Q(".axes").innerHTML = "";
 
 	// get arrayBuffer from first dropped object
 	const file = e.dataTransfer.files[0];
@@ -2061,7 +2105,7 @@ function initFencer() {
 
 		// delete all view windows and create a new one
 		Qall(".window.view").forEach(el => el.remove());
-		const viewEl = addView(0, 1);
+		const viewEl = GLOBAL.font.fvar.axisCount > 1 ? addView(0, 1) : addView(0, 0);
 		
 		for (const windowType in GLOBAL.initialWindowDimensions) {
 			const props = GLOBAL.initialWindowDimensions[windowType];
@@ -2116,7 +2160,7 @@ function initFencer() {
 		const message = e.data;
 		if (message?.type !== "fencer-load-font" || !(message.font instanceof ArrayBuffer)) return;
 		openerOrigin = e.origin;
-		loadFontFromArrayBuffer(message.font, { filename: message.filename ?? "font.ttf" });
+		if (!loadFontFromArrayBuffer(message.font, { filename: message.filename ?? "font.ttf" })) return;
 
 		// mappings: after loading, which resets them and rewrites the XML
 		if (message.mappingsXml) {
