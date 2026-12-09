@@ -2,7 +2,6 @@
 
 import hbjs from "./harfbuzz/hbjs.js";
 import { SamsaFont, SamsaBuffer, SAMSAGLOBAL } from "./samsa-core/samsa-core.js"; // import samsa-core https://github.com/Lorp/samsa-core
-import { VariationModel } from "./fontra-src-client-core/var-model.js"; // import Fontra var-model https://github.com/googlefonts/fontra
 
 const svgArrowHandleRadius = 12;
 const svgTargetHandleRadius = 6;
@@ -1382,7 +1381,7 @@ function mappingsChanged(mode) {
 	GLOBAL.ivs = null;
 	if (locs.length > 1) {
 
-		// Fontra method
+		// solve the mappings with VariationModel (fontTools’ method)
 		const fLocations = [{}]; // we need a null mapping (origin->origin) to help the solver
 		const masterValues = [];
 		masterValues.push(new Array(axisCount).fill(0));
@@ -1412,7 +1411,7 @@ function mappingsChanged(mode) {
 			masterValues.push(normMapping[1].map((coord, a) => coord - normMapping[0][a])); // this evaluates mapping[1][a] - mapping[0][a] for each axis a
 		}
 
-		// create the Fontra-style variation model
+		// create the variation model
 		const fModel = new VariationModel(fLocations, axisOrder);
 
 		// create the IVS regions from fModel.supports (a region is an array of tents, one tent per axis)
@@ -1653,6 +1652,171 @@ function getGraticulesForAxis(viewEl, xy, graticuleSpec) {
 	}
 
 	return [...graticules].sort((a,b)=>a-b); // return an array of the set (i.e. a unique array)
+}
+
+// VariationModel: the parts of fontTools’ VariationModel that Fencer uses
+// - a JavaScript port of fontTools.varLib.models (https://github.com/fonttools/fonttools), MIT License, Copyright (c) 2017 Just van Rossum
+// - locations are objects of normalized coordinates, e.g. { A: 0.5, C: -1 }; the default location {} must be one of them
+// - supports and getDeltas() are in the model’s sorted order (the default first), getDeltas() takes values in the order of the locations given
+// - values are arrays of numbers (one per axis in Fencer’s case)
+class VariationModel {
+
+	constructor (locations, axisOrder = []) {
+		const sparse = locations.map(loc => Object.fromEntries(Object.entries(loc).filter(([, v]) => v !== 0)));
+		const keys = sparse.map(VariationModel.locationKey);
+		if (new Set(keys).size !== keys.length)
+			throw new Error("VariationModel: locations must be unique");
+		if (!keys.includes(VariationModel.locationKey({})))
+			throw new Error("VariationModel: the default location {} is missing");
+
+		this.axisOrder = axisOrder;
+		this.locations = [...sparse].sort(VariationModel.sortCompareFunction(sparse, axisOrder));
+		const sortedKeys = this.locations.map(VariationModel.locationKey);
+		this.reverseMapping = sortedKeys.map(key => keys.indexOf(key)); // sorted index → given index
+		this.computeSupports();
+	}
+
+	static locationKey (loc) {
+		return JSON.stringify(Object.keys(loc).sort().map(axis => [axis, loc[axis]]));
+	}
+
+	// fontTools’ getMasterLocationsSortKeyFunc(), as a compare function
+	static sortCompareFunction (locations, axisOrder) {
+
+		// the points on each axis that have a master on that axis alone
+		const axisPoints = {};
+		locations.forEach(loc => {
+			const axes = Object.keys(loc);
+			if (axes.length === 1) {
+				(axisPoints[axes[0]] ??= new Set([0])).add(loc[axes[0]]);
+			}
+		});
+
+		const sortKey = loc => {
+			const axes = Object.keys(loc);
+			const onPointAxes = axes.filter(axis => axisPoints[axis]?.has(loc[axis]));
+			const orderedAxes = [...axisOrder.filter(axis => axis in loc), ...axes.sort().filter(axis => !axisOrder.includes(axis))];
+			return [
+				axes.length, // first, by increasing rank
+				-onPointAxes.length, // next, by decreasing number of on-point axes
+				orderedAxes.map(axis => axisOrder.includes(axis) ? axisOrder.indexOf(axis) : 0x10000),
+				orderedAxes,
+				orderedAxes.map(axis => Math.sign(loc[axis])),
+				orderedAxes.map(axis => Math.abs(loc[axis])),
+			];
+		};
+
+		// compare like Python tuples: item by item, and a shorter tuple that matches the start of a longer one comes first
+		const compare = (a, b) => {
+			if (Array.isArray(a)) {
+				for (let i = 0; i < Math.min(a.length, b.length); i++) {
+					const c = compare(a[i], b[i]);
+					if (c) return c;
+				}
+				return a.length - b.length;
+			}
+			return a < b ? -1 : a > b ? 1 : 0;
+		};
+
+		return (loc0, loc1) => compare(sortKey(loc0), sortKey(loc1));
+	}
+
+	// each location’s region, cut back so that no earlier master’s peak is inside it
+	computeSupports () {
+
+		// the range of each axis across all masters
+		const minV = {}, maxV = {};
+		this.locations.forEach(loc => {
+			for (const [axis, v] of Object.entries(loc)) {
+				minV[axis] = Math.min(v, minV[axis] ?? v);
+				maxV[axis] = Math.max(v, maxV[axis] ?? v);
+			}
+		});
+
+		const regions = this.locations.map(loc => Object.fromEntries(Object.entries(loc).map(([axis, v]) => [axis, v > 0 ? [0, v, maxV[axis]] : [minV[axis], v, 0]])));
+
+		this.supports = [];
+		regions.forEach((region, i) => {
+			const locAxes = Object.keys(region).sort().join();
+			regions.slice(0, i).forEach(prevRegion => {
+
+				// only earlier masters on the same axes, whose peak is in this region, take part
+				if (Object.keys(prevRegion).sort().join() !== locAxes)
+					return;
+				const relevant = Object.entries(region).every(([axis, [lower, peak, upper]]) => prevRegion[axis][1] === peak || (lower < prevRegion[axis][1] && prevRegion[axis][1] < upper));
+				if (!relevant)
+					return;
+
+				// cut the region at the earlier master’s peak, on the axes with the largest ratio
+				let bestAxes = {}, bestRatio = -1;
+				for (const axis of Object.keys(prevRegion)) {
+					const val = prevRegion[axis][1];
+					const [lower, locV, upper] = region[axis];
+					let newLower = lower, newUpper = upper, ratio;
+					if (val < locV) {
+						newLower = val;
+						ratio = (val - locV) / (lower - locV);
+					}
+					else if (locV < val) {
+						newUpper = val;
+						ratio = (val - locV) / (upper - locV);
+					}
+					else {
+						continue; // can’t cut in this direction
+					}
+					if (ratio > bestRatio) {
+						bestAxes = {};
+						bestRatio = ratio;
+					}
+					if (ratio === bestRatio)
+						bestAxes[axis] = [newLower, locV, newUpper];
+				}
+				Object.assign(region, bestAxes);
+			});
+			this.supports.push(region);
+		});
+
+		// for each master, the weights of the earlier masters’ supports at its location
+		this.deltaWeights = this.locations.map((loc, i) => {
+			const weights = new Map();
+			this.supports.slice(0, i).forEach((support, j) => {
+				const scalar = VariationModel.supportScalar(loc, support);
+				if (scalar)
+					weights.set(j, scalar);
+			});
+			return weights;
+		});
+	}
+
+	// fontTools’ supportScalar(), with OpenType rules and no extrapolation
+	static supportScalar (location, support) {
+		let scalar = 1;
+		for (const [axis, [lower, peak, upper]] of Object.entries(support)) {
+			if (peak === 0 || lower > peak || peak > upper || (lower < 0 && upper > 0))
+				continue;
+			const v = location[axis] ?? 0;
+			if (v === peak)
+				continue;
+			if (v <= lower || upper <= v)
+				return 0;
+			scalar *= v < peak ? (v - lower) / (peak - lower) : (v - upper) / (peak - upper);
+		}
+		return scalar;
+	}
+
+	// masterValues in the order of the locations given; returns deltas in sorted order
+	getDeltas (masterValues) {
+		if (masterValues.length !== this.deltaWeights.length)
+			throw new Error("VariationModel: there must be one value per location");
+		const out = [];
+		this.deltaWeights.forEach((weights, i) => {
+			let delta = [...masterValues[this.reverseMapping[i]]];
+			for (const [j, weight] of weights)
+				delta = delta.map((d, k) => d - out[j][k] * weight);
+			out.push(delta);
+		});
+		return out;
+	}
 }
 
 function deltaSetScale (deltaSet, scale=0x4000, round=true) {
